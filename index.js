@@ -6,16 +6,22 @@ const prisma = new PrismaClient();
 const app = express();
 app.use(express.json());
 
-// Schema (igual ao que você já tem)
+//Schema curso
+const cursoSchema = z.object({
+  nome: z.string().min(2, "O nome do curso deve ter pelo menos 2 caracteres"),
+  cargaHoraria: z.number().int().positive("A carga horária deve ser um número inteiro positivo")
+});
+
+// Schema aluno atualizado na parte do curso
 const alunoSchema = z.object({
   nome: z.string().min(3, 'O nome deve ter pelo menos 3 caracteres'),
   idade: z.number().positive('A idade deve ser um número maior que zero'),
   email: z.string().email('Formato de e-mail inválido'),
-  curso: z.string().min(2, 'Informe o nome do curso'),
+  cursoId: z.number().int().positive('Informe um ID de curso válido'),
   telefone: z.string().optional(),
 });
 
-// Middleware (igual ao que você já tem)
+// Middleware
 const validarDados = (schema) => (req, res, next) => {
   const resultado = schema.safeParse(req.body);
 
@@ -34,42 +40,91 @@ const validarDados = (schema) => (req, res, next) => {
   next();
 };
 
-// ROTAS (agora com o MySQL)
+// Handlers cursos
 
-// Listar todos
-app.get('/alunos', async (req, res) => {
+const listarCursos = async (req, res) => {
   try {
-    const listaAlunos = await prisma.aluno.findMany();
-    res.status(200).json(listaAlunos);
+    const cursos = await prisma.curso.findMany({
+      include: { alunos: true },
+    });
+    res.status(200).json(cursos);
+  } catch (erro) {
+    res.status(500).json({ erro: 'Erro ao buscar cursos no MySQL' });
+  }
+};
+
+const criarCurso = async (req, res) => {
+  try {
+    const curso = await prisma.curso.create({ data: req.body });
+    res.status(201).json(curso);
+  } catch (erro) {
+    // P2002 = curso já existe
+    if (erro.code === 'P2002') {
+      return res.status(400).json({ erro: 'Este curso já existe!' });
+    }
+    res.status(500).json({ erro: 'Erro ao salvar curso no MySQL' });
+  }
+};
+
+// Handlers alunos
+
+const listarAlunos = async (req, res) => {
+  try {
+    const alunos = await prisma.aluno.findMany({
+      include: { curso: true },
+    });
+    res.status(200).json(alunos);
   } catch (erro) {
     res.status(500).json({ erro: 'Erro ao buscar alunos no MySQL' });
   }
-});
+};
 
-// Cadastrar
-app.post('/alunos', validarDados(alunoSchema), async (req, res) => {
+const buscarAlunoPorId = async (req, res) => {
   try {
-    const novoAluno = await prisma.aluno.create({
-      data: req.body,
+    const aluno = await prisma.aluno.findUnique({
+      where: { id: Number(req.params.id) },
+      include: { curso: true },
     });
-    res.status(201).json(novoAluno);
+
+    if (!aluno) {
+      return res.status(404).json({ erro: 'Aluno não encontrado' });
+    }
+
+    res.status(200).json(aluno);
   } catch (erro) {
+    res.status(500).json({ erro: 'Erro ao buscar aluno no MySQL' });
+  }
+};
+
+const criarAluno = async (req, res) => {
+  try {
+    const aluno = await prisma.aluno.create({
+      data: req.body,
+      include: { curso: true },
+    });
+    res.status(201).json(aluno);
+  } catch (erro) {
+    console.log(erro);
+    // P2003 = cursoId não existe
+    if (erro.code === 'P2003') {
+      return res.status(400).json({ erro: 'O cursoId informado não existe!' });
+    }
     // P2002 = e-mail duplicado
     if (erro.code === 'P2002') {
       return res.status(400).json({ erro: 'Este e-mail já está cadastrado no banco!' });
     }
     res.status(500).json({ erro: 'Erro ao salvar aluno no MySQL' });
   }
-});
+};
 
-// Atualizar
-app.put('/alunos/:id', validarDados(alunoSchema), async (req, res) => {
+const atualizarAluno = async (req, res) => {
   try {
-    const alunoAtualizado = await prisma.aluno.update({
+    const aluno = await prisma.aluno.update({
       where: { id: Number(req.params.id) },
       data: req.body,
+      include: { curso: true },
     });
-    res.status(200).json(alunoAtualizado);
+    res.status(200).json(aluno);
   } catch (erro) {
     // P2025 = id não existe
     if (erro.code === 'P2025') {
@@ -78,12 +133,14 @@ app.put('/alunos/:id', validarDados(alunoSchema), async (req, res) => {
     if (erro.code === 'P2002') {
       return res.status(400).json({ erro: 'Este e-mail já está cadastrado no banco!' });
     }
+    if (erro.code === 'P2003') {
+      return res.status(400).json({ erro: 'O cursoId informado não existe!' });
+    }
     res.status(500).json({ erro: 'Erro ao atualizar aluno no MySQL' });
   }
-});
+};
 
-// Remover
-app.delete('/alunos/:id', async (req, res) => {
+const deletarAluno = async (req, res) => {
   try {
     await prisma.aluno.delete({
       where: { id: Number(req.params.id) },
@@ -95,7 +152,18 @@ app.delete('/alunos/:id', async (req, res) => {
     }
     res.status(500).json({ erro: 'Erro ao remover aluno do MySQL' });
   }
-});
+};
+
+// Rotas atualizadas
+
+app.get('/cursos', listarCursos);
+app.post('/cursos', validarDados(cursoSchema), criarCurso);
+
+app.get('/alunos', listarAlunos);
+app.get('/alunos/:id', buscarAlunoPorId);
+app.post('/alunos', validarDados(alunoSchema), criarAluno);
+app.put('/alunos/:id', validarDados(alunoSchema), atualizarAluno);
+app.delete('/alunos/:id', deletarAluno);
 
 app.listen(3000, () => {
   console.log('Servidor rodando na porta 3000');
